@@ -32,7 +32,7 @@ export default function Clip({ navigation, refreshTrigger }: any) {
   }
 
   function renderItem({ item }: { item: ClipObject }) {
-    const preview = item.images && item.images.length ? item.images[0] : null;
+    const preview = (item.media && item.media.length) ? (item.media.find(m => m.type === 'image') || item.media[0]).uri : null;
     const short = item.history ? (item.history.length > 100 ? item.history.slice(0, 100) + '...' : item.history) : '';
     const date = new Date(item.createdAt).toLocaleString();
 

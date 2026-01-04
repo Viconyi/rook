@@ -4,25 +4,28 @@ import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import * as ExpoCalendar from 'expo-calendar';
-import * as Notifications from 'expo-notifications';
+// import * as Notifications from 'expo-notifications'; // Disabled: Not supported in Expo Go SDK 53+
 import React from 'react';
 import { Alert, Modal, Platform, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { Calendar } from 'react-native-calendars';
+
 // Helper to schedule a local notification for a reminder
+// NOTE: Disabled in Expo Go - use development build for notifications
 async function scheduleReminderNotification(title: string, body: string, date: string, time: string) {
+  // Notifications disabled in Expo Go
   try {
     // Combine date and time into a JS Date object
     const [hour, minute] = time.split(':').map(Number);
     const fireDate = new Date(date);
     fireDate.setHours(hour, minute, 0, 0);
     if (fireDate > new Date()) {
-      await Notifications.scheduleNotificationAsync({
-        content: {
-          title,
-          body,
-        },
-        trigger: fireDate,
-      });
+      // await Notifications.scheduleNotificationAsync({
+      //   content: {
+      //     title,
+      //     body,
+      //   },
+      //   trigger: fireDate as any,
+      // });
     }
   } catch (e) {
     // Ignore notification errors
@@ -64,25 +67,27 @@ async function addRotationToCalendar(ward: string, date: string, start: string, 
     // 30 mins before start
     const startNotif = new Date(startDate.getTime() - 30 * 60 * 1000);
     if (startNotif > new Date()) {
-      await Notifications.scheduleNotificationAsync({
-        content: {
-          title: 'Shift Starts in 30 mins',
-          body: `Your shift for ${ward} starts at ${start}`,
-        },
-        trigger: { seconds: Math.floor((startNotif.getTime() - Date.now()) / 1000), channelId: 'default' },
-      });
+      // Notifications disabled in Expo Go
+      // await Notifications.scheduleNotificationAsync({
+      //   content: {
+      //     title: 'Shift Starts in 30 mins',
+      //     body: `Your shift for ${ward} starts at ${start}`,
+      //   },
+      //   trigger: { seconds: Math.floor((startNotif.getTime() - Date.now()) / 1000), channelId: 'default' },
+      // });
     }
     // 30 mins before end
     if (endDate && endDate > new Date()) {
       const endNotif = new Date(endDate.getTime() - 30 * 60 * 1000);
       if (endNotif > new Date()) {
-        await Notifications.scheduleNotificationAsync({
-          content: {
-            title: 'Shift Ends in 30 mins',
-            body: `Your shift for ${ward} ends at ${end}`,
-          },
-          trigger: { seconds: Math.floor((endNotif.getTime() - Date.now()) / 1000), channelId: 'default' },
-        });
+        // Notifications disabled in Expo Go
+        // await Notifications.scheduleNotificationAsync({
+        //   content: {
+        //     title: 'Shift Ends in 30 mins',
+        //     body: `Your shift for ${ward} ends at ${end}`,
+        //   },
+        //   trigger: { seconds: Math.floor((endNotif.getTime() - Date.now()) / 1000), channelId: 'default' },
+        // });
       }
     }
   } catch (e) { /* ignore notification errors */ }

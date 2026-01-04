@@ -1,9 +1,9 @@
 {
   "expo": {
     "name": "Auxilliator",
-    "slug": "Rook",
+    "slug": "Rook-new",
     "version": "1.0.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "rook",
     "userInterfaceStyle": "automatic",
@@ -29,12 +29,16 @@
       [
         "expo-splash-screen",
         {
-    "image": "./assets/images/icon.png",
+          "image": "./assets/images/icon.png",
           "imageWidth": 200,
           "resizeMode": "contain",
           "backgroundColor": "#ffffff"
         }
-      ]
+      ],
+      "expo-font",
+      "expo-web-browser",
+      "expo-video",
+      "expo-secure-store"
     ],
     "experiments": {
       "typedRoutes": true
@@ -42,16 +46,13 @@
     "extra": {
       "router": {},
       "eas": {
-        "projectId": "e35f90b2-e908-4c1b-a0d9-a89e13ba7b47"
+        "projectId": "4946c3ea-7e29-4149-a6a0-64affc728189"
       }
     },
     "splash": {
       "image": "./assets/images/icon.png"
     },
-    "owner": "aggrey-o",
-    "notification": {
-      "vapidPublicKey": "BLzwnz6RqSgmA9XLA2uqCZQ7wZApQgjEyRNRbg7dYoxk-i7uHIGnLGUyrhPqOVks8eejPviXuwnoFwkWlHgnMPI",
-      "serviceWorkerPath": "service-worker.js"
-    }
+    "owner": "aggrey-v",
+    "notification": {}
   }
 }

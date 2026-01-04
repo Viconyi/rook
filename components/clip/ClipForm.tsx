@@ -4,13 +4,13 @@ import * as ImagePicker from 'expo-image-picker';
 import React, { useEffect, useState } from 'react';
 import { Alert, Image, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
-import { ClipObject, ClipStorage } from './ClipStorage';
+import { ClipObject, ClipStorage, MediaItem } from './ClipStorage';
 
 export default function ClipForm({ navigation, route }: any) {
   const editingId = route.params?.id;
   const [title, setTitle] = useState('');
   const [history, setHistory] = useState('');
-  const [images, setImages] = useState<string[]>([]);
+  const [media, setMedia] = useState<MediaItem[]>([]);
   const [labs, setLabs] = useState<string[]>([]);
   const { theme } = useTheme();
   const isDark = theme === 'dark';
@@ -25,7 +25,7 @@ export default function ClipForm({ navigation, route }: any) {
     if (found) {
       setTitle(found.title || '');
       setHistory(found.history);
-      setImages(found.images || []);
+      setMedia(found.media || []);
       setLabs(found.labs || []);
     }
   }
@@ -38,9 +38,9 @@ export default function ClipForm({ navigation, route }: any) {
         quality: 0.8,
       });
       if (res.canceled) return;
-      const uris = res.assets.map((a: any) => a.uri);
-      const next = [...images, ...uris].slice(0, 10);
-      setImages(next);
+      const items: MediaItem[] = res.assets.map((a: any) => ({ uri: a.uri, type: 'image', name: a.fileName || a.uri.split('/').pop() }));
+      const next = [...media, ...items].slice(0, 10);
+      setMedia(next);
     } catch (e) {
       console.error('pickImages', e);
     }
@@ -71,7 +71,7 @@ export default function ClipForm({ navigation, route }: any) {
       id: editingId || String(Date.now()),
       title: title.trim(),
       history: history.trim(),
-      images,
+      media,
       labs,
       createdAt: new Date().toISOString()
     };
@@ -114,12 +114,12 @@ export default function ClipForm({ navigation, route }: any) {
         />
 
         <View style={{ marginTop: 12 }}>
-          <Text style={{ fontWeight: 'bold', color: isDark ? '#90caf9' : '#1976d2' }}>Images ({images.length}/10)</Text>
+          <Text style={{ fontWeight: 'bold', color: isDark ? '#90caf9' : '#1976d2' }}>Images ({media.length}/10)</Text>
           <ScrollView horizontal style={{ marginTop: 8 }}>
-            {images.map((uri, i) => (
+            {media.map((m, i) => (
               <View key={i} style={{ marginRight: 8 }}>
-                <Image source={{ uri }} style={{ width: 100, height: 100, borderRadius: 6 }} />
-                <TouchableOpacity onPress={() => setImages(images.filter((_, idx) => idx !== i))} style={{ position: 'absolute', right: 2, top: 2 }}>
+                <Image source={{ uri: m.uri }} style={{ width: 100, height: 100, borderRadius: 6 }} />
+                <TouchableOpacity onPress={() => setMedia(media.filter((_, idx) => idx !== i))} style={{ position: 'absolute', right: 2, top: 2 }}>
                   <Ionicons name="close-circle" size={20} color="#fff" />
                 </TouchableOpacity>
               </View>

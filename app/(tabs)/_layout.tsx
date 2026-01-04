@@ -54,6 +54,7 @@ export default function TabLayout() {
       })}>
       <Tabs.Screen name="index" options={{ title: 'Home' }} />
       <Tabs.Screen name="patients" options={{ title: 'Patients' }} />
+      <Tabs.Screen name="patient-profile" options={{ href: null }} />
       <Tabs.Screen name="todo" options={{ title: 'To-Do' }} />
       <Tabs.Screen name="tools" options={{ title: 'Tools' }} />
       <Tabs.Screen name="alert" options={{ title: 'Alert' }} />

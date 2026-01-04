@@ -2,7 +2,7 @@ import { useTheme } from '@/context/ThemeContext';
 import React, { useState } from 'react';
 import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 
-export default function PottasiumCalculator() {
+export default function PottasiumCalculator({ onBack }: { onBack?: () => void } = {}) {
   const { theme } = useTheme();
   const isDark = theme === 'dark';
   const [weight, setWeight] = useState('');

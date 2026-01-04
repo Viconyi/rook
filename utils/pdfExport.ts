@@ -97,58 +97,68 @@ const buildHtmlDocument = (textData: string): string => {
       box-sizing: border-box;
     }
     body {
-      font-family: Arial, 'Helvetica Neue', Helvetica, sans-serif;
-      font-size: 12pt;
-      line-height: 1.6;
-      color: #1a1a1a;
-      padding: 40px;
-      background-color: #ffffff;
-      max-width: 900px;
-      margin: 0 auto;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      font-size: 11.5pt;
+      line-height: 1.65;
+      color: #111;
+      background: #fff;
     }
-    .header {
-      border-bottom: 2px solid #0a7ea4;
-      padding-bottom: 16px;
-      margin-bottom: 24px;
-      text-align: center;
-    }
-    .header h1 {
-      font-size: 24px;
-      color: #0a7ea4;
-      margin-bottom: 8px;
-      font-weight: 600;
-    }
-    .timestamp {
-      font-size: 12px;
-      color: #888;
-      font-style: italic;
-    }
-    .content {
-      font-size: 12pt;
-      line-height: 1.8;
-      text-align: justify;
-    }
-    .content p {
-      margin-bottom: 12px;
-    }
-    .content strong {
-      font-weight: 600;
-      color: #0a5a7a;
-    }
-    .content em {
-      font-style: italic;
-      color: #555;
-    }
-    .footer {
-      margin-top: 32px;
-      padding-top: 16px;
-      border-top: 1px solid #ddd;
-      font-size: 10px;
-      color: #999;
-      text-align: center;
-    }
+
+    /* Page margins (A4-friendly) */
     @page {
       margin: 20mm;
+    }
+
+    .header {
+      margin-bottom: 18px;
+    }
+    .header h1 {
+      font-size: 18pt;
+      font-weight: 700;
+      color: #111;
+      letter-spacing: 0.2px;
+      margin-bottom: 4px;
+    }
+    .timestamp {
+      font-size: 9.5pt;
+      color: #666;
+    }
+
+    .content {
+      font-size: 11.5pt;
+      line-height: 1.75;
+    }
+    .content p {
+      margin: 0 0 10px 0;
+    }
+    .content strong {
+      font-weight: 700;
+      color: inherit;
+    }
+    .content em {
+      color: inherit;
+    }
+
+    /* Headings: clean, document-like (no boxes/borders) */
+    h1, h2, h3, h4, h5, h6 {
+      margin: 18px 0 8px 0;
+      font-weight: 700;
+      color: #111;
+      page-break-after: avoid;
+    }
+    h1 { font-size: 16pt; }
+    h2 { font-size: 13.5pt; font-weight: 700; }
+    h3 { font-size: 12.5pt; }
+    h4 { font-size: 12pt; }
+    h5, h6 { font-size: 11.5pt; }
+
+    /* Avoid breaking within paragraphs right after headings */
+    h1 + p, h2 + p, h3 + p, h4 + p { page-break-before: avoid; }
+
+    .footer {
+      margin-top: 22px;
+      font-size: 9pt;
+      color: #666;
     }
   </style>
 </head>
@@ -161,7 +171,7 @@ const buildHtmlDocument = (textData: string): string => {
     ${htmlContent}
   </div>
   <div class="footer">
-    <p>This document was automatically generated from patient medical records.</p>
+    <p>Generated from patient medical records.</p>
   </div>
 </body>
 </html>

@@ -132,6 +132,8 @@ const lengthWeightTableBoys = [
   { length: 109.5, '-3SD': 14.1, '-2SD': 15.3, '-1SD': 16.6, 'Median': 18.1, '+1SD': 19.8, '+2SD': 21.7, '+3SD': 23.8 },
   { length: 110, '-3SD': 14.2, '-2SD': 15.4, '-1SD': 16.8, 'Median': 18.3, '+1SD': 20, '+2SD': 21.9, '+3SD': 24.1 },
 ];
+// Forward declaration to allow references before the full definition below
+let calcCategories: any = [];
 // --- Length-for-Weight Z-Score Table (full data) ---
 const lengthWeightTable = [
   { length: 45, '-3SD': 1.9, '-2SD': 2.1, '-1SD': 2.3, 'Median': 2.5, '+1SD': 2.7, '+2SD': 3, '+3SD': 3.3 },
@@ -292,17 +294,17 @@ export function ZScoreCalculator({ onBack, onBackToCategory }: { onBack?: () => 
     let z = null;
     const cols = ['-3SD','-2SD','-1SD','Median','+1SD','+2SD','+3SD'];
     for (let i = 0; i < cols.length - 1; i++) {
-      const low = row[cols[i]];
-      const high = row[cols[i+1]];
-      if ((wt >= low && wt <= high) || (wt <= low && wt >= high)) {
+      const low: number | undefined = (row as { [key: string]: number })[cols[i]];
+      const high: number | undefined = (row as { [key: string]: number })[cols[i+1]];
+      if (low !== undefined && high !== undefined && ((wt >= low && wt <= high) || (wt <= low && wt >= high))) {
         // Linear interpolation
         z = i - 3 + (wt - low) / (high - low);
         break;
       }
     }
     if (z === null) {
-      if (wt < row['-3SD']) z = -3;
-      else if (wt > row['+3SD']) z = 3;
+      if ((row as { [key: string]: number })['-3SD'] !== undefined && wt < (row as { [key: string]: number })['-3SD']) z = -3;
+      else if ((row as { [key: string]: number })['+3SD'] !== undefined && wt > (row as { [key: string]: number })['+3SD']) z = 3;
     }
     // Determine color for result box and interpretation
     let color = isDark ? '#23272e' : '#f7faff';
@@ -583,13 +585,13 @@ function ObgynCalculators({ onBack }: { onBack: () => void }) {
   // Always include LMP/EDD calculator in Obs/Gynae
   const obgynCategory = (typeof calcCategories !== 'undefined' ? calcCategories.find(c => c.key === 'obgyn') : null);
   let tools = obgynCategory?.tools || [];
-  if (!tools.find(t => t.key === 'lmp')) {
+  if (!tools.find(t => t.key === 'eddgbd')) {
     tools = [
       {
-        key: 'lmp',
-        name: 'EDD & GBD Calculator',
-        description: 'Calculate Estimated Due Date and Gestational/Biological Date from LMP.',
-        method: 'EDD = LMP + 280 days (40 weeks).',
+        key: 'eddgbd',
+        name: 'EDD/GBD Calculator (LMP & Ultrasound)',
+        description: 'Calculate Estimated Due Date and Gestational/Biological Date from LMP or Ultrasound.',
+        method: 'EDD = LMP + 280 days (40 weeks) or use ultrasound parameters.',
       },
       {
         key: 'apgar',
@@ -657,13 +659,16 @@ function ObgynCalculators({ onBack }: { onBack: () => void }) {
           ))}
         </View>
       )}
-      {activeCalc === 'lmp' && (
+      {activeCalc === 'eddgbd' && (
         <View style={{ width: '100%' }}>
           <TouchableOpacity style={styles.backButton} onPress={() => setActiveCalc(null)}>
             <Ionicons name="arrow-back" size={20} color="#c2185b" />
             <Text style={styles.backText}>Back</Text>
           </TouchableOpacity>
-          <LmpEddCalculator />
+          {/* Use the new EddGbdCalculator component */}
+          {require('../../components/tools/eddgbdcalculator.tsx').default ? (
+            React.createElement(require('../../components/tools/eddgbdcalculator.tsx').default)
+          ) : null}
         </View>
       )}
       {activeCalc === 'apgar' && (
@@ -719,7 +724,7 @@ function MantrelsCalculator() {
     shift: false,
   });
 
-  const total = criteria.reduce((sum, c) => sum + (checked[c.key] ? c.score : 0), 0);
+  const total = criteria.reduce((sum, c) => sum + (checked[c.key as keyof typeof checked] ? c.score : 0), 0);
 
   let interpretation = '';
   if (total >= 7) interpretation = 'High risk: Likely appendicitis.';
@@ -738,12 +743,12 @@ function MantrelsCalculator() {
         <TouchableOpacity
           key={c.key}
           style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10 }}
-          onPress={() => setChecked(prev => ({ ...prev, [c.key]: !prev[c.key] }))}
+          onPress={() => setChecked(prev => ({ ...prev, [c.key]: !prev[c.key as keyof typeof prev] }))}
         >
           <Ionicons
-            name={checked[c.key] ? 'checkbox' : 'square-outline'}
+            name={checked[c.key as keyof typeof checked] ? 'checkbox' : 'square-outline'}
             size={22}
-            color={checked[c.key] ? '#1976d2' : '#888'}
+            color={checked[c.key as keyof typeof checked] ? '#1976d2' : '#888'}
             style={{ marginRight: 8 }}
           />
           <Text style={{ fontSize: 16, color: isDark ? '#fff' : '#222' }}>{c.label} <Text style={{ color: isDark ? '#bbb' : '#888' }}>({c.score})</Text></Text>
@@ -770,7 +775,7 @@ function LmpEddCalculator() {
   const [lmpDay, setLmpDay] = useState('');
   const [lmpMonth, setLmpMonth] = useState('');
   const [lmpYear, setLmpYear] = useState('');
-  const [result, setResult] = useState<string | null>(null);
+  const [result, setResult] = useState<string | { main?: string; quip?: string } | null>(null);
 
   // Helper to format date as DD-MM-YYYY
   function formatDateDDMMYYYY(date: Date) {
@@ -1004,59 +1009,18 @@ const unitCategories: UnitCategory[] = [
       return 'Standard SI mass conversions.';
     },
     convert: (val: number, from: string, to: string) => {
-      // Convert to kg first
-      const { colors, dark } = useTheme();
-      const isDark = dark;
-      const headerBg = isDark ? '#222' : '#e3f2fd';
-      const headerText = isDark ? '#90caf9' : '#1976d2';
-      const rowBg1 = isDark ? '#181a20' : '#fff';
-      const rowBg2 = isDark ? '#23272e' : '#f7faff';
-      const borderColor = isDark ? '#333a45' : '#e3f2fd';
-      const textColor = isDark ? '#fff' : '#222';
-      return (
-        <View style={{ marginTop: 16 }}>
-          <Text style={{ fontSize: 18, fontWeight: 'bold', marginBottom: 8, color: textColor }}>Unit Converter</Text>
-          <ScrollView horizontal style={{ borderRadius: 8, borderWidth: 1, borderColor: borderColor, backgroundColor: rowBg2 }}>
-            <View>
-              <View style={{ flexDirection: 'row', backgroundColor: headerBg, borderTopLeftRadius: 8, borderTopRightRadius: 8 }}>
-                <Text style={{ flex: 1, fontWeight: 'bold', padding: 8, color: headerText }}>Test</Text>
-                <Text style={{ flex: 1, fontWeight: 'bold', padding: 8, color: headerText }}>Conventional</Text>
-                <Text style={{ flex: 1, fontWeight: 'bold', padding: 8, color: headerText }}>SI</Text>
-                <Text style={{ flex: 1, fontWeight: 'bold', padding: 8, color: headerText }}>Conversion</Text>
-              </View>
-              {unitConverterData.map((row, idx) => (
-                <View
-                  key={row.test}
-                  style={{
-                    flexDirection: 'row',
-                    backgroundColor: idx % 2 === 0 ? rowBg1 : rowBg2,
-                    borderBottomWidth: 1,
-                    borderColor: borderColor,
-                  }}
-                >
-                  <Text style={{ flex: 1, padding: 8, color: textColor }}>{row.test}</Text>
-                  <Text style={{ flex: 1, padding: 8, color: textColor }}>{row.conventional}</Text>
-                  <Text style={{ flex: 1, padding: 8, color: textColor }}>{row.si}</Text>
-                  <Text style={{ flex: 1, padding: 8, color: textColor }}>{row.conversion}</Text>
-                </View>
-              ))}
-            </View>
-          </ScrollView>
-        </View>
-      );
-    },
-    convert: (val: number, from: string, to: string) => {
-      let c = val;
-      if (from === 'F') c = (val - 32) * 5 / 9;
-      else if (from === 'K') c = val - 273.15;
-      // Convert C to target
-      if (to === 'C') return c;
-      if (to === 'F') return c * 9 / 5 + 32;
-      if (to === 'K') return c + 273.15;
+      let kg = val;
+      if (from === 'g') kg = val / 1000;
+      else if (from === 'mg') kg = val / 1_000_000;
+      else if (from === 'lb') kg = val / 2.20462;
+      if (to === 'kg') return kg;
+      if (to === 'g') return kg * 1000;
+      if (to === 'mg') return kg * 1_000_000;
+      if (to === 'lb') return kg * 2.20462;
       return val;
     },
-    defaultFrom: 'C',
-    defaultTo: 'F',
+    defaultFrom: 'kg',
+    defaultTo: 'lb',
   },
   {
     key: 'electrolyte',
@@ -2974,7 +2938,7 @@ export default function ToolsScreen() {
   }
 
   // Modernized calcCategories: add icon, color, and description for each category
-  const calcCategories = [
+  const calcCategoriesData = [
     {
       key: 'general',
       label: 'General Clinical',
@@ -2998,10 +2962,10 @@ export default function ToolsScreen() {
       desc: 'Obstetric and gynaecology calculators',
       tools: [
         {
-          key: 'lmp',
-          name: 'LMP & EDD Calculator',
-          description: 'Calculate Estimated Due Date from Last Menstrual Period.',
-          method: 'EDD = LMP + 280 days (40 weeks).',
+          key: 'eddgbd',
+          name: 'EDD/GBD Calculator (LMP & Ultrasound)',
+          description: 'Calculate Estimated Due Date and Gestational/Biological Date from LMP or Ultrasound.',
+          method: 'EDD = LMP + 280 days (40 weeks) or use ultrasound parameters.',
         },
       ],
     },
@@ -3069,6 +3033,8 @@ export default function ToolsScreen() {
       desc: 'Haematology calculators',
     },
   ];
+  // Assign to forward-declared variable so earlier references resolve
+  calcCategories = calcCategoriesData;
   const [selectedCalcCategory, setSelectedCalcCategory] = useState<string>('general');
 
   // Add state to control if inside a category page

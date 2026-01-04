@@ -20,10 +20,7 @@ export function LiveClock({ theme: propTheme }: { theme?: 'light' | 'dark' } = {
 
   return (
     <View
-      style={[
-        styles.clockContainer,
-        theme === 'dark' && { backgroundColor: '#222', borderColor: '#2196F3', borderWidth: 1 },
-      ]}
+      style={styles.clockContainer}
     >
       <Text
         style={[
@@ -39,7 +36,7 @@ export function LiveClock({ theme: propTheme }: { theme?: 'light' | 'dark' } = {
 
 const styles = StyleSheet.create({
   clockContainer: {
-    backgroundColor: '#2196F3',
+    // No background color, no placeholder
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 4,
@@ -48,7 +45,7 @@ const styles = StyleSheet.create({
     marginRight: 12,
   },
   clockText: {
-    color: 'white',
+    color: '#0a2540', // dark blue for better contrast
     fontWeight: 'bold',
     fontSize: 16,
   },

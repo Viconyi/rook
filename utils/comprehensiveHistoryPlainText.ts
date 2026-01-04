@@ -134,12 +134,14 @@ export const generateComprehensiveHistoryPDF = async (
   history: ComprehensiveHistory,
   patientName: string = 'Patient'
 ): Promise<void> => {
-  if (!history.biodata_name) {
-    throw new Error('Patient name is required');
-  }
+  const resolvedName = ((history?.biodata_name || patientName || '') + '').trim();
+  if (!resolvedName) throw new Error('Patient name is required');
 
-  const textContent = generatePlainTextContent(history, patientName);
-  const filename = patientName.replace(/\s+/g, '_') + '_ComprehensiveHistory_' + new Date().toISOString().split('T')[0];
+  const safeHistory: ComprehensiveHistory = history ? { ...history } : {};
+  if (!safeHistory.biodata_name) safeHistory.biodata_name = resolvedName;
+
+  const textContent = generatePlainTextContent(safeHistory, resolvedName);
+  const filename = resolvedName.replace(/\s+/g, '_') + '_ComprehensiveHistory_' + new Date().toISOString().split('T')[0];
 
   // Use centralized exporter to convert text -> HTML -> PDF and share
   await exportComprehensiveHistory(textContent, filename);

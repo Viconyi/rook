@@ -18,6 +18,8 @@ type Patient = {
   edd?: string; // ISO string
 };
 import { useTheme } from '@/context/ThemeContext';
+import { exportComprehensiveHistory } from '@/utils/pdfExport';
+import { getEffectiveTeamPermissions, loadDoctorSettings, saveDoctorSettings } from '@/utils/settingsStorage';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Picker } from '@react-native-picker/picker';
@@ -56,13 +58,18 @@ function PatientsScreen() {
   const [form, setForm] = useState<Omit<Patient, 'id'>>(initialForm);
   const [showLMPPicker, setShowLMPPicker] = useState(false);
   const [patients, setPatients] = useState<Patient[]>([]);
+  const [activeTeamId, setActiveTeamId] = useState<string | null>(null);
+  const [activeTeamName, setActiveTeamName] = useState<string | null>(null);
+  const [canManagePatients, setCanManagePatients] = useState(false);
+  const [activeTeamPatientIds, setActiveTeamPatientIds] = useState<Set<string>>(new Set());
+  const [allTeamPatientIds, setAllTeamPatientIds] = useState<Set<string>>(new Set());
   const [editModalVisible, setEditModalVisible] = useState(false);
   const [editPatient, setEditPatient] = useState<any>(null);
   const [showEditLMPPicker, setShowEditLMPPicker] = useState(false);
   const [deleteModalVisible, setDeleteModalVisible] = useState(false);
   const [deletePatient, setDeletePatient] = useState<any>(null);
   const [filterModalVisible, setFilterModalVisible] = useState(false);
-  const [selectedFilter, setSelectedFilter] = useState('Today');
+  const [selectedFilter, setSelectedFilter] = useState('');
   const [showStartPicker, setShowStartPicker] = useState(false);
   const [showEndPicker, setShowEndPicker] = useState(false);
   const [customStart, setCustomStart] = useState<Date | null>(null);
@@ -139,26 +146,67 @@ function PatientsScreen() {
     return { weeks, days };
   };
 
-  // Compose the concise obstetric summary string requested by the user
-  const getObstetricSummary = () => {
+  const computeEddFromLmpIso = (lmpIso?: string) => {
+    if (!lmpIso) return '';
+    const lmpDate = new Date(lmpIso);
+    if (Number.isNaN(lmpDate.getTime())) return '';
+    const eddDate = new Date(lmpDate.getTime() + 280 * 24 * 60 * 60 * 1000);
+    return eddDate.toISOString();
+  };
+
+  // Compose the concise obstetric summary string
+  const getObstetricSummary = (data: { para?: string; paraLiving?: string; gravid?: boolean; gravidity?: string; lmp?: string; edd?: string }) => {
     // Only show sensible defaults even when fields are empty
-    const p = form.para && form.para.trim() !== '' ? form.para : '0';
-    const pl = form.paraLiving && form.paraLiving.trim() !== '' ? form.paraLiving : '0';
+    const p = data.para && String(data.para).trim() !== '' ? String(data.para) : '0';
+    const pl = data.paraLiving && String(data.paraLiving).trim() !== '' ? String(data.paraLiving) : '0';
     let s = `Para ${p}+${pl}`;
     // Only show gravidity when user has marked gravid (avoid showing G0)
-    if (form.gravid) {
-      const g = form.gravidity && form.gravidity.trim() !== '' ? form.gravidity : '';
+    if (data.gravid) {
+      const g = data.gravidity && String(data.gravidity).trim() !== '' ? String(data.gravidity) : '';
       if (g) s += `, G${g}`;
     }
-    // Determine gestation from LMP: show gestation/EDD whenever LMP is provided
-    if (form.lmp) {
-      const gest = getGestationFromLMP(form.lmp);
+    // Only calculate GBD/EDD once gravid is selected.
+    if (data.gravid && data.lmp) {
+      const gest = getGestationFromLMP(data.lmp);
       if (gest) {
-        s += `; GBD: ${gest.weeks}weeks ${gest.days} days, EDD: ${formatDateFull(form.edd || form.lmp)}`;
+        const eddIso = data.edd || computeEddFromLmpIso(data.lmp);
+        const eddDisplay = eddIso ? formatDateFull(eddIso) : '';
+        s += `; GBD: ${gest.weeks}weeks ${gest.days} days${eddDisplay ? `, EDD: ${eddDisplay}` : ''}`;
       }
     }
     return s;
   };
+
+  // Only calculate/store EDD once gravid is selected.
+  React.useEffect(() => {
+    if (form.gravid && form.lmp) {
+      const nextEdd = computeEddFromLmpIso(form.lmp);
+      if (nextEdd && form.edd !== nextEdd) {
+        setForm((prev: any) => ({ ...prev, edd: nextEdd }));
+      }
+      return;
+    }
+
+    if (!form.gravid && form.edd) {
+      setForm((prev: any) => ({ ...prev, edd: '' }));
+    }
+  }, [form.gravid, form.lmp]);
+
+  React.useEffect(() => {
+    if (!editPatient) return;
+
+    if (editPatient.gravid && editPatient.lmp) {
+      const nextEdd = computeEddFromLmpIso(editPatient.lmp);
+      if (nextEdd && String(editPatient.edd || '') !== nextEdd) {
+        setEditPatient((prev: any) => ({ ...prev, edd: nextEdd }));
+      }
+      return;
+    }
+
+    if (!editPatient.gravid && editPatient.edd) {
+      setEditPatient((prev: any) => ({ ...prev, edd: '' }));
+    }
+  }, [editPatient?.gravid, editPatient?.lmp]);
 
   // Selection state for patients
   const [selectedPatients, setSelectedPatients] = useState<string[]>([]);
@@ -286,6 +334,28 @@ function PatientsScreen() {
     })();
   }, []);
 
+  const computeTeamSets = (teams: any[], activeId: string | null) => {
+    const allIds = new Set<string>();
+    for (const team of teams) {
+      const ids = Array.isArray(team?.patientIds) ? team.patientIds.map(String) : [];
+      for (const id of ids) allIds.add(id);
+    }
+
+    const activeTeam = activeId ? teams.find((t: any) => t.id === activeId) : undefined;
+    const activeIds = new Set<string>(Array.isArray(activeTeam?.patientIds) ? activeTeam.patientIds.map(String) : []);
+    return { allIds, activeIds };
+  };
+
+  const computeVisiblePatients = (allPatients: Patient[], teams: any[], activeId: string | null) => {
+    if (!activeId) return allPatients;
+    const { allIds, activeIds } = computeTeamSets(teams, activeId);
+    // When a team is selected, show team patients + unassigned patients (not in any team)
+    return allPatients.filter((p) => {
+      const id = String(p.id);
+      return activeIds.has(id) || !allIds.has(id);
+    });
+  };
+
   const handleChange = (field: string, value: any) => {
     // Only allow digits for age and ipNumber fields
     if (["age","ipNumber"].includes(field)) {
@@ -297,6 +367,71 @@ function PatientsScreen() {
   const handleSex = (sex: string) => setForm({ ...form, sex });
 
   const [formError, setFormError] = useState('');
+
+  // Load team context + filter patients by active team
+  useEffect(() => {
+    const load = async () => {
+      try {
+        const settings = await loadDoctorSettings();
+        const teams = settings.privateTeams || [];
+        const activeId = settings.activeTeamId && teams.some(t => t.id === settings.activeTeamId)
+          ? settings.activeTeamId
+          : teams.find(t => !t.archived)?.id;
+
+        if (!settings.activeTeamId && activeId) {
+          // Persist a sensible default so the app behaves consistently.
+          await saveDoctorSettings({ ...settings, activeTeamId: activeId });
+        }
+
+        setActiveTeamId(activeId ?? null);
+        setActiveTeamName(activeId ? (teams.find(t => t.id === activeId)?.name ?? null) : null);
+
+        const activeTeam = activeId ? teams.find((t: any) => t.id === activeId) : undefined;
+        const profId = settings.professional?.prNumber ? String(settings.professional.prNumber) : undefined;
+        if (!activeId) {
+          // No team selected/available: this is a personal patient list.
+          setCanManagePatients(true);
+        } else {
+          const perms = getEffectiveTeamPermissions(activeTeam, auth?.user ?? null, profId);
+          setCanManagePatients(Boolean(perms.permissions.managePatients));
+        }
+
+        const raw = await AsyncStorage.getItem(PATIENTS_KEY);
+        const list = raw ? JSON.parse(raw) : [];
+        const allPatients: Patient[] = Array.isArray(list) ? list : [];
+
+        const { allIds, activeIds } = computeTeamSets(teams, activeId ?? null);
+        setAllTeamPatientIds(allIds);
+        setActiveTeamPatientIds(activeIds);
+        setPatients(computeVisiblePatients(allPatients, teams, activeId ?? null));
+      } catch {
+        setActiveTeamId(null);
+        setActiveTeamName(null);
+        setCanManagePatients(true);
+        setActiveTeamPatientIds(new Set());
+        setAllTeamPatientIds(new Set());
+
+        try {
+          const raw = await AsyncStorage.getItem(PATIENTS_KEY);
+          const list = raw ? JSON.parse(raw) : [];
+          setPatients(Array.isArray(list) ? list : []);
+        } catch {
+          setPatients([]);
+        }
+      }
+    };
+    load();
+  }, []);
+
+  const updateGlobalPatients = async (updater: (all: Patient[]) => Patient[]) => {
+    const raw = await AsyncStorage.getItem(PATIENTS_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    const allPatients: Patient[] = Array.isArray(list) ? list : [];
+    const next = updater(allPatients);
+    await AsyncStorage.setItem(PATIENTS_KEY, JSON.stringify(next));
+    return next;
+  };
+
   const handleSave = async () => {
     // All fields required
   const requiredFields: (keyof Omit<Patient, 'id'>)[] = ['firstName', 'lastName', 'age', 'ageMode', 'sex', 'ward', 'ipNumber', 'diagnosis', 'bedNumber'];
@@ -310,10 +445,33 @@ function PatientsScreen() {
     setFormError('');
   // Use the user's gravid selection (prefilled when LMP chosen) when saving
   const newPatient: Patient = { ...form, id: Date.now().toString(), gravid: !!form.gravid };
-    const updated = [...patients, newPatient];
-    setPatients(updated);
-    // Save to patients_list
-    await AsyncStorage.setItem(PATIENTS_KEY, JSON.stringify(updated));
+    // Save to global patients_list (still stores all patients on device)
+    const existingRaw = await AsyncStorage.getItem(PATIENTS_KEY);
+    const existingList = existingRaw ? JSON.parse(existingRaw) : [];
+    const allPatients: Patient[] = Array.isArray(existingList) ? existingList : [];
+    const allUpdated = [...allPatients, newPatient];
+    await AsyncStorage.setItem(PATIENTS_KEY, JSON.stringify(allUpdated));
+
+    const settings = await loadDoctorSettings();
+    const teams = settings.privateTeams || [];
+
+    // If a team is selected AND the user has permission, auto-attach.
+    let nextTeams = teams;
+    if (activeTeamId && canManagePatients) {
+      nextTeams = teams.map((t: any) => {
+        if (t.id !== activeTeamId) return t;
+        const ids: string[] = Array.isArray(t.patientIds) ? t.patientIds.map(String) : [];
+        if (ids.includes(String(newPatient.id))) return t;
+        return { ...t, patientIds: [...ids, String(newPatient.id)] };
+      });
+      await saveDoctorSettings({ ...settings, activeTeamId, privateTeams: nextTeams });
+    }
+
+    const { allIds, activeIds } = computeTeamSets(nextTeams, activeTeamId);
+    setAllTeamPatientIds(allIds);
+    setActiveTeamPatientIds(activeIds);
+    setPatients(computeVisiblePatients(allUpdated, nextTeams, activeTeamId));
+
     // Save under patient_[id]
     await AsyncStorage.setItem(`patient_${newPatient.id}`, JSON.stringify(newPatient));
     setForm(initialForm);
@@ -330,6 +488,17 @@ function PatientsScreen() {
     const yesterday = new Date();
     yesterday.setDate(yesterday.getDate() - 1);
     return isSameDay(date, yesterday);
+  };
+
+  const normalizeWard = (ward?: string) => {
+    const w = String(ward || '').trim();
+    return w.length > 0 ? w : 'Unassigned';
+  };
+
+  const wardSortKey = (ward?: string) => {
+    const key = normalizeWard(ward).toLowerCase();
+    // Keep empty/unknown wards at the end.
+    return key === 'unassigned' ? 'zzzz_unassigned' : key;
   };
 
   // Filter patients by search and selectedFilter
@@ -362,12 +531,34 @@ function PatientsScreen() {
     }
     return true;
   });
+
+  const filteredPatientsSorted = [...filteredPatients].sort((a, b) => {
+    const wa = wardSortKey(a.ward);
+    const wb = wardSortKey(b.ward);
+    if (wa < wb) return -1;
+    if (wa > wb) return 1;
+
+    const aName = `${String(a.lastName || '')} ${String(a.firstName || '')}`.trim().toLowerCase();
+    const bName = `${String(b.lastName || '')} ${String(b.firstName || '')}`.trim().toLowerCase();
+    if (aName < bName) return -1;
+    if (aName > bName) return 1;
+
+    return String(a.id || '').localeCompare(String(b.id || ''));
+  });
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: isDark ? '#181a20' : 'white' }}
       contentContainerStyle={{ padding: 16, flexGrow: 1 }}
       keyboardShouldPersistTaps="handled"
     >
+      {activeTeamId && activeTeamName && (
+        <View style={{ marginBottom: 10 }}>
+          <Text style={{ color: isDark ? '#aaa' : '#666', fontSize: 12, fontWeight: '700' }}>
+            Active team: {activeTeamName}
+          </Text>
+        </View>
+      )}
+
       {/* Export Ward Rounds Button (appears when patients are selected) - now at the top */}
       {selectedPatients.length > 0 && (
         <TouchableOpacity
@@ -402,9 +593,12 @@ function PatientsScreen() {
             marginTop: 32 * 2, // 2cm ~ 64px
             width: '50%',
             alignSelf: 'flex-start',
+            opacity: 1,
           },
         ]}
-        onPress={() => setModalVisible(true)}
+        onPress={() => {
+          setModalVisible(true);
+        }}
         activeOpacity={0.8}
       >
         <Text style={styles.buttonText}>Register Patient</Text>
@@ -458,42 +652,64 @@ function PatientsScreen() {
 
       {/* Patient Cards List */}
       <View style={{ flex: 1 }}>
-        {filteredPatients.length === 0 ? (
+        {filteredPatientsSorted.length === 0 ? (
           <View style={{ alignItems: 'center', marginTop: 32 }}>
             <Ionicons name="person-outline" size={48} color={isDark ? '#555' : '#bbb'} />
             <Text style={{ color: isDark ? '#aaa' : '#888', fontSize: 18, marginTop: 8 }}>No patients found.</Text>
           </View>
         ) : (
-          filteredPatients.map((p, idx) => {
+          filteredPatientsSorted.map((p, idx) => {
+            const wardLabel = normalizeWard(p.ward);
+            const prevWardLabel = idx > 0 ? normalizeWard(filteredPatientsSorted[idx - 1].ward) : null;
+            const showWardHeader = idx === 0 || wardLabel !== prevWardLabel;
             const isSelected = selectedPatients.includes(p.id);
+            const isInActiveTeam = activeTeamId ? activeTeamPatientIds.has(String(p.id)) : false;
+            const canManageThisPatient = !activeTeamId ? true : (isInActiveTeam ? canManagePatients : true);
             return (
-              <TouchableOpacity
-                key={p.id || idx}
-                onLongPress={() => handleLongPressPatient(p.id)}
-                activeOpacity={0.85}
-                style={{
-                  backgroundColor: isSelected ? (isDark ? '#0d47a1' : '#bbdefb') : (isDark ? '#23272e' : '#fff'),
-                  borderRadius: 18,
-                  padding: 20,
-                  marginBottom: 18,
-                  shadowColor: isDark ? '#000' : '#0a7ea4',
-                  shadowOffset: { width: 0, height: 4 },
-                  shadowOpacity: 0.12,
-                  shadowRadius: 10,
-                  elevation: 4,
-                  borderWidth: 2,
-                  borderColor: isSelected ? (isDark ? '#fff' : '#1976d2') : (isDark ? '#222' : '#e3f2fd'),
-                  position: 'relative',
-                }}
-              >
-                {isSelected && (
-                  <Ionicons
-                    name="checkmark-circle"
-                    size={28}
-                    color={isDark ? '#fff' : '#1976d2'}
-                    style={{ position: 'absolute', top: 8, right: 8, zIndex: 2 }}
-                  />
+              <React.Fragment key={p.id || `patient_${idx}`}>
+                {showWardHeader && (
+                  <View style={{
+                    marginTop: idx === 0 ? 0 : 8,
+                    marginBottom: 10,
+                    paddingVertical: 8,
+                    paddingHorizontal: 12,
+                    borderRadius: 12,
+                    backgroundColor: isDark ? '#1f2430' : '#f3f7ff',
+                    borderWidth: 1,
+                    borderColor: isDark ? '#2c3443' : '#d7e3ff',
+                  }}>
+                    <Text style={{ color: isDark ? '#fff' : '#0a7ea4', fontWeight: '800', fontSize: 16 }}>
+                      {wardLabel}
+                    </Text>
+                  </View>
                 )}
+
+                <TouchableOpacity
+                  onLongPress={() => handleLongPressPatient(p.id)}
+                  activeOpacity={0.85}
+                  style={{
+                    backgroundColor: isSelected ? (isDark ? '#0d47a1' : '#bbdefb') : (isDark ? '#23272e' : '#fff'),
+                    borderRadius: 18,
+                    padding: 20,
+                    marginBottom: 18,
+                    shadowColor: isDark ? '#000' : '#0a7ea4',
+                    shadowOffset: { width: 0, height: 4 },
+                    shadowOpacity: 0.12,
+                    shadowRadius: 10,
+                    elevation: 4,
+                    borderWidth: 2,
+                    borderColor: isSelected ? (isDark ? '#fff' : '#1976d2') : (isDark ? '#222' : '#e3f2fd'),
+                    position: 'relative',
+                  }}
+                >
+                  {isSelected && (
+                    <Ionicons
+                      name="checkmark-circle"
+                      size={28}
+                      color={isDark ? '#fff' : '#1976d2'}
+                      style={{ position: 'absolute', top: 8, right: 8, zIndex: 2 }}
+                    />
+                  )}
                 <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10 }}>
                   <View style={{
                     backgroundColor: isDark ? '#2196F3' : '#e3f2fd',
@@ -511,7 +727,7 @@ function PatientsScreen() {
                 <View style={{ flexDirection: 'row', marginBottom: 6 }}>
                   <Ionicons name="bed" size={18} color={isDark ? '#90caf9' : '#1976d2'} style={{ marginRight: 6 }} />
                   <Text style={{ color: isDark ? '#90caf9' : '#1976d2', fontSize: 15, fontWeight: '500' }}>Ward: </Text>
-                  <Text style={{ color: isDark ? '#fff' : '#333', fontSize: 15 }}>{p.ward}</Text>
+                  <Text style={{ color: isDark ? '#fff' : '#333', fontSize: 15 }}>{wardLabel}</Text>
                 </View>
                 <View style={{ flexDirection: 'row', marginBottom: 2 }}>
                   <Ionicons name="document-text-outline" size={18} color={isDark ? '#90caf9' : '#1976d2'} style={{ marginRight: 6 }} />
@@ -560,12 +776,12 @@ function PatientsScreen() {
                   };
 
                   // Show obstetric information if any field is populated
-                  const hasObstetricData = p.para || p.paraLiving || p.gravidity || p.lmp || p.edd;
+                  const hasObstetricData = p.gravid || p.para || p.paraLiving || p.gravidity || p.lmp || p.edd;
                   if (!hasObstetricData) return null;
 
                   return (
                     <>
-                      {p.lmp && (
+                      {p.gravid && p.lmp && (
                         <View style={{ flexDirection: 'row', marginBottom: 2 }}>
                           <Ionicons name="calendar-outline" size={18} color={isDark ? '#4db6ac' : '#00897b'} style={{ marginRight: 6 }} />
                           <Text style={{ color: isDark ? '#4db6ac' : '#00897b', fontSize: 15, fontWeight: '500' }}>LMP: </Text>
@@ -579,13 +795,10 @@ function PatientsScreen() {
                           <Text style={{ color: isDark ? '#fff' : '#333', fontSize: 15 }}>{p.para || '0'}+{p.paraLiving || '0'}{p.gravidity && p.gravid ? `; G${p.gravidity}` : ''}</Text>
                         </View>
                       )}
-                      {((() => {
-                        const gest = getGestationFromLMP(p.lmp);
-                        return gest || p.edd;
-                      })()) && (
+                      {(p.gravid && (p.lmp || p.edd)) && (
                         <View style={{ flexDirection: 'row', gap: 12, marginBottom: 2 }}>
                           {(() => {
-                            const gest = getGestationFromLMP(p.lmp);
+                            const gest = p.gravid ? getGestationFromLMP(p.lmp) : null;
                             if (!gest) return null;
                             return (
                               <View style={{ flex: 1 }}>
@@ -597,7 +810,7 @@ function PatientsScreen() {
                               </View>
                             );
                           })()}
-                          {p.edd && (
+                          {p.gravid && p.edd && (
                             <View style={{ flex: 1 }}>
                               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                                 <Ionicons name="calendar-outline" size={16} color={isDark ? '#4db6ac' : '#00897b'} style={{ marginRight: 4 }} />
@@ -631,7 +844,7 @@ function PatientsScreen() {
                           if (typeof paramsSafe.gravid === 'boolean') paramsSafe.gravid = paramsSafe.gravid ? 'true' : 'false';
                           // push as params
                           router.push({
-                            pathname: '/patient-profile',
+                            pathname: '/(tabs)/patient-profile',
                             params: paramsSafe,
                           });
                         }}
@@ -651,6 +864,10 @@ function PatientsScreen() {
                           alignItems: 'center',
                         }}
                         onPress={() => {
+                          if (!canManageThisPatient) {
+                            alert('View only: you cannot edit patients in this team.');
+                            return;
+                          }
                           setEditPatient(p);
                           setEditModalVisible(true);
                         }}
@@ -669,6 +886,10 @@ function PatientsScreen() {
                           alignItems: 'center',
                         }}
                         onPress={() => {
+                          if (!canManageThisPatient) {
+                            alert('View only: you cannot delete patients in this team.');
+                            return;
+                          }
                           setDeletePatient(p);
                           setDeleteModalVisible(true);
                         }}
@@ -680,7 +901,8 @@ function PatientsScreen() {
                     </>
                   )}
                 </View>
-              </TouchableOpacity>
+                </TouchableOpacity>
+              </React.Fragment>
             );
           })
         )}
@@ -696,22 +918,35 @@ function PatientsScreen() {
         <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.3)', justifyContent: 'center', alignItems: 'center' }}>
           <View style={{ width: 300, backgroundColor: isDark ? '#222' : '#fff', borderRadius: 12, padding: 20, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.2, shadowRadius: 6, elevation: 6 }}>
             <Text style={{ fontSize: 18, fontWeight: 'bold', marginBottom: 16, color: isDark ? '#fff' : '#222' }}>Filter By</Text>
-            {['Today', 'Yesterday', 'Custom Range'].map(option => (
+            {['All', 'Today', 'Yesterday', 'Custom Range'].map(option => {
+              const isSelected = option === 'All' ? selectedFilter === '' : selectedFilter === option;
+              return (
               <TouchableOpacity
                 key={option}
-                style={{ paddingVertical: 10, paddingHorizontal: 12, borderRadius: 8, marginBottom: 8, backgroundColor: selectedFilter === option ? (isDark ? '#333' : '#eee') : 'transparent' }}
+                style={{ paddingVertical: 10, paddingHorizontal: 12, borderRadius: 8, marginBottom: 8, backgroundColor: isSelected ? (isDark ? '#333' : '#eee') : 'transparent' }}
                 onPress={() => {
+                  if (option === 'All') {
+                    setSelectedFilter('');
+                    setCustomStart(null);
+                    setCustomEnd(null);
+                    setFilterModalVisible(false);
+                    return;
+                  }
+
                   setSelectedFilter(option);
                   if (option === 'Custom Range') {
                     // Don't close modal, show calendar pickers
                   } else {
+                    setCustomStart(null);
+                    setCustomEnd(null);
                     setFilterModalVisible(false);
                   }
                 }}
               >
-                <Text style={{ color: isDark ? '#fff' : '#222', fontWeight: selectedFilter === option ? 'bold' : 'normal' }}>{option}</Text>
+                <Text style={{ color: isDark ? '#fff' : '#222', fontWeight: isSelected ? 'bold' : 'normal' }}>{option}</Text>
               </TouchableOpacity>
-            ))}
+              );
+            })}
             {selectedFilter === 'Custom Range' && (
               <View style={{ marginTop: 10 }}>
                 <TouchableOpacity
@@ -745,6 +980,7 @@ function PatientsScreen() {
                   <TouchableOpacity
                     style={{ padding: 10, borderRadius: 8, backgroundColor: isDark ? '#444' : '#ccc' }}
                     onPress={() => {
+                      setSelectedFilter('');
                       setCustomStart(null);
                       setCustomEnd(null);
                       setFilterModalVisible(false);
@@ -875,7 +1111,7 @@ function PatientsScreen() {
                       {form.lmp ? `LMP: ${formatDate(form.lmp)}` : 'Select LMP (Last Menstrual Period)'}
                     </Text>
                   </TouchableOpacity>
-                    {form.edd ? (
+                      {form.gravid && form.edd ? (
                     <Text style={{ color: isDark ? '#fff' : '#222', marginBottom: 8 }}>Estimated Due Date: {formatDate(form.edd)}</Text>
                   ) : null}
 
@@ -930,7 +1166,7 @@ function PatientsScreen() {
                   </View>
 
                   {/* Concise obstetric summary as requested (Para X+Y, Gx; GBD: Wweeks D days, EDD: dd/mm/yyyy) */}
-                  <Text style={{ color: isDark ? '#fff' : '#111', marginBottom: 8, fontWeight: '600' }}>{getObstetricSummary()}</Text>
+                  <Text style={{ color: isDark ? '#fff' : '#111', marginBottom: 8, fontWeight: '600' }}>{getObstetricSummary(form)}</Text>
                 </View>
               )}
               <TextInput
@@ -1002,9 +1238,8 @@ function PatientsScreen() {
                     onConfirm={date => {
                       setShowLMPPicker(false);
                       const lmpIso = date.toISOString();
-                      const eddDate = new Date(date.getTime() + 280 * 24 * 60 * 60 * 1000);
-                      // Do not prefill gravid when LMP is chosen; user should confirm gravid manually
-                      setForm({ ...form, lmp: lmpIso, edd: eddDate.toISOString() });
+                      // Do not calculate EDD unless gravid is selected.
+                      setForm((prev: any) => ({ ...prev, lmp: lmpIso, edd: prev.gravid ? computeEddFromLmpIso(lmpIso) : '' }));
                     }}
                     onCancel={() => setShowLMPPicker(false)}
                     date={form.lmp ? new Date(form.lmp) : new Date()}
@@ -1177,7 +1412,7 @@ function PatientsScreen() {
                       </View>
 
                       {/* Concise obstetric summary */}
-                      <Text style={{ color: isDark ? '#fff' : '#111', marginBottom: 8, fontWeight: '600' }}>{getObstetricSummary()}</Text>
+                      <Text style={{ color: isDark ? '#fff' : '#111', marginBottom: 8, fontWeight: '600' }}>{getObstetricSummary(editPatient)}</Text>
                     </View>
                   )}
                   <TextInput
@@ -1249,9 +1484,8 @@ function PatientsScreen() {
                     onConfirm={date => {
                       setShowEditLMPPicker(false);
                       const lmpIso = date.toISOString();
-                      const eddDate = new Date(date.getTime() + 280 * 24 * 60 * 60 * 1000);
-                      // Do not prefill gravid when LMP is selected; user should confirm gravid manually
-                      setEditPatient({ ...editPatient, lmp: lmpIso, edd: eddDate.toISOString() });
+                      // Do not calculate EDD unless gravid is selected.
+                      setEditPatient((prev: any) => ({ ...prev, lmp: lmpIso, edd: prev.gravid ? computeEddFromLmpIso(lmpIso) : '' }));
                     }}
                     onCancel={() => setShowEditLMPPicker(false)}
                     date={editPatient.lmp ? new Date(editPatient.lmp) : new Date()}
@@ -1261,14 +1495,32 @@ function PatientsScreen() {
                   <TouchableOpacity
                     style={[styles.button, { backgroundColor: isDark ? '#388e3c' : '#388e3c', marginTop: 16 }]}
                     onPress={async () => {
-                      // Save edited patient (ensure gravid inferred from LMP)
-                      const updated = patients.map(pt => {
-                        if (pt.id !== editPatient.id) return pt;
-                        const computedGravid = !!editPatient.lmp && new Date(editPatient.lmp).getTime() <= Date.now();
-                        return { ...editPatient, gravid: computedGravid };
-                      });
-                      setPatients(updated);
-                      await AsyncStorage.setItem(PATIENTS_KEY, JSON.stringify(updated));
+                      const patientId = String(editPatient?.id ?? '');
+                      const isInActiveTeam = activeTeamId ? activeTeamPatientIds.has(patientId) : false;
+                      if (isInActiveTeam && !canManagePatients) {
+                        alert('View only: you cannot edit patients in this team.');
+                        return;
+                      }
+                      // Save edited patient without inferring gravid from LMP.
+                      const nextPatient = { ...editPatient, gravid: !!editPatient.gravid };
+
+                      const allUpdated = await updateGlobalPatients((all) =>
+                        all.map((pt) => (String(pt.id) === String(nextPatient.id) ? nextPatient : pt))
+                      );
+
+                      // Refresh visible list: active team patients + unassigned
+                      try {
+                        const settings = await loadDoctorSettings();
+                        const teams = settings.privateTeams || [];
+                        const { allIds, activeIds } = computeTeamSets(teams, activeTeamId);
+                        setAllTeamPatientIds(allIds);
+                        setActiveTeamPatientIds(activeIds);
+                        setPatients(computeVisiblePatients(allUpdated, teams, activeTeamId));
+                      } catch {
+                        setPatients(allUpdated);
+                      }
+
+                      await AsyncStorage.setItem(`patient_${nextPatient.id}`, JSON.stringify(nextPatient));
                       setEditModalVisible(false);
                       setEditPatient(null);
                     }}
@@ -1310,9 +1562,35 @@ function PatientsScreen() {
                 style={{ backgroundColor: isDark ? '#d32f2f' : '#d32f2f', paddingVertical: 10, paddingHorizontal: 24, borderRadius: 8, marginRight: 12 }}
                 onPress={async () => {
                   if (deletePatient) {
-                    const updated = patients.filter(pt => pt.id !== deletePatient.id);
-                    setPatients(updated);
-                    await AsyncStorage.setItem(PATIENTS_KEY, JSON.stringify(updated));
+                    const patientId = String(deletePatient.id);
+
+                    const isInActiveTeam = activeTeamId ? activeTeamPatientIds.has(patientId) : false;
+                    if (isInActiveTeam && !canManagePatients) {
+                      alert('View only: you cannot delete patients in this team.');
+                      return;
+                    }
+
+                    const allUpdated = await updateGlobalPatients((all) => all.filter((pt) => String(pt.id) !== patientId));
+
+                    // Remove from all teams to avoid dangling references
+                    try {
+                      const settings = await loadDoctorSettings();
+                      const nextTeams = (settings.privateTeams || []).map((t: any) => {
+                        const ids = Array.isArray(t.patientIds) ? t.patientIds.map(String) : [];
+                        return { ...t, patientIds: ids.filter((id) => id !== patientId) };
+                      });
+                      await saveDoctorSettings({ ...settings, privateTeams: nextTeams });
+
+                      const { allIds, activeIds } = computeTeamSets(nextTeams, activeTeamId);
+                      setAllTeamPatientIds(allIds);
+                      setActiveTeamPatientIds(activeIds);
+                      setPatients(computeVisiblePatients(allUpdated, nextTeams, activeTeamId));
+                    } catch {
+                      // If settings fail, still refresh current view conservatively.
+                      setPatients((prev) => prev.filter((pt) => String(pt.id) !== patientId));
+                    }
+
+                    await AsyncStorage.removeItem(`patient_${patientId}`);
                   }
                   setDeleteModalVisible(false);
                   setDeletePatient(null);

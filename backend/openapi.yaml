@@ -1,0 +1,117 @@
+openapi: 3.0.3
+info:
+  title: Rook Backend API
+  version: 1.0.0
+  description: Minimal secure API surface for the Rook mobile app
+servers:
+  - url: /api/v1
+paths:
+  /auth/login:
+    post:
+      summary: Login and receive Sanctum token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                password:
+                  type: string
+      responses:
+        '200':
+          description: token
+  /patients:
+    get:
+      summary: List patients (filter by ward)
+      parameters:
+        - in: query
+          name: ward
+          schema:
+            type: string
+      responses:
+        '200':
+          description: list
+    post:
+      summary: Create patient
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Patient'
+      responses:
+        '201':
+          description: created
+  /patients/{id}:
+    get:
+      summary: Get patient by id
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: patient
+  /patients/{id}/todos:
+    post:
+      summary: Add todo for patient
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                type:
+                  type: string
+                details:
+                  type: string
+      responses:
+        '201':
+          description: todo created
+  /attachments:
+    post:
+      summary: Upload attachment (multipart)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+                patient_id:
+                  type: string
+      responses:
+        '201':
+          description: uploaded
+components:
+  schemas:
+    Patient:
+      type: object
+      properties:
+        first_name:
+          type: string
+        last_name:
+          type: string
+        age:
+          type: integer
+        age_mode:
+          type: string
+        sex:
+          type: string
+        ward:
+          type: string
+        ip_number:
+          type: string
+        diagnosis:
+          type: string

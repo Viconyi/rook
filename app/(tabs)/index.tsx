@@ -1,7 +1,8 @@
+import { LiveClock } from '@/components/LiveClock';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
+import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, BackHandler, Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { ThemeToggle } from '../../components/ThemeToggle';
 import { useTheme } from '../../context/ThemeContext';
 // Remove this line if expo-linear-gradient is not installed
@@ -9,10 +10,11 @@ import { useTheme } from '../../context/ThemeContext';
 import Schedule from '@/components/schedule';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
+import { useAuth } from '../../context/AuthContext';
 
 export default function HomeScreen() {
   const { theme, setTheme } = useTheme();
-  // const { logout } = useAuth();
+  const { logout } = useAuth();
   const [time, setTime] = useState(new Date());
   const [pendingCount, setPendingCount] = useState<number>(0);
   const [upcomingShift, setUpcomingShift] = useState<null | {
@@ -56,25 +58,28 @@ export default function HomeScreen() {
   const [factIndex, setFactIndex] = useState(0);
   const [showScheduleModal, setShowScheduleModal] = useState(false);
   const [accountHolderName, setAccountHolderName] = useState(''); // <-- use state for name
-  const navigation = useNavigation();
-  const route = useRoute();
+  const [loginTestStatus, setLoginTestStatus] = useState<string>('');
+  const [showDebugModal, setShowDebugModal] = useState(false);
+  const [debugModalTitle, setDebugModalTitle] = useState<string>('');
+  const [debugModalBody, setDebugModalBody] = useState<string>('');
 
   // Fetch account holder name from AsyncStorage (used in settings)
   useEffect(() => {
     const fetchName = async () => {
       try {
-        const userRaw = await AsyncStorage.getItem('user');
-        if (userRaw) {
-          const user = JSON.parse(userRaw);
-          setAccountHolderName(user.name || '');
-        } else {
-          setAccountHolderName('');
-        }
+        const storedName = await AsyncStorage.getItem('account_owner_name');
+        setAccountHolderName(storedName ? String(storedName) : '');
       } catch {
         setAccountHolderName('');
       }
     };
     fetchName();
+  }, []);
+
+  const openDebugModal = useCallback((title: string, body: string) => {
+    setDebugModalTitle(title);
+    setDebugModalBody(body);
+    setShowDebugModal(true);
   }, []);
 
   // --- Medical facts array ---
@@ -588,10 +593,6 @@ const setTodayRotation = async (ward, shiftStart, shiftEnd) => {
   useFocusEffect(
     useCallback(() => {
       fetchRotationToday();
-      // Listen for navigation events to refresh on return
-      const unsubscribe = navigation.addListener('focus', () => {
-        fetchRotationToday();
-      });
       // Listen for changes to schedule_list in AsyncStorage
       const origSetItem = AsyncStorage.setItem;
       AsyncStorage.setItem = async function(key, value, ...args) {
@@ -604,11 +605,10 @@ const setTodayRotation = async (ward, shiftStart, shiftEnd) => {
       // Live polling every second for real-time sync
       const interval = setInterval(fetchRotationToday, 1000);
       return () => {
-        unsubscribe();
         AsyncStorage.setItem = origSetItem;
         clearInterval(interval);
       };
-    }, [fetchRotationToday, navigation])
+    }, [fetchRotationToday])
   );
 
   // Fetch pending tasks count from AsyncStorage (same as ToDoPage)
@@ -636,21 +636,30 @@ const setTodayRotation = async (ward, shiftStart, shiftEnd) => {
     return () => clearInterval(interval);
   }, []);
 
+
   const handleManagePatients = () => {
     router.push('/(tabs)/patients');
   };
   const handleMySchedule = () => {
     setShowScheduleModal(true);
   };
-  const handleExit = () => {
-    Alert.alert(
-      'Exit App',
-      'Are you sure you want to exit?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Exit', style: 'destructive', onPress: () => BackHandler.exitApp() },
-      ]
-    );
+  const handleSettings = () => {
+    router.push('../settings');
+  };
+  const handleLogout = async () => {
+    try {
+      console.log('handleLogout invoked');
+      setLoginTestStatus('Logging out…');
+      await logout();
+
+      setLoginTestStatus('Logged out.');
+      router.replace('/LoginScreen');
+    } catch (error) {
+      console.error('handleLogout error', error);
+      setLoginTestStatus(`Logout error: ${String(error)}`);
+      openDebugModal('Logout error', String(error));
+      Alert.alert('Error', 'Failed to logout');
+    }
   };
   const handlePendingTasks = () => {
     router.push('/(tabs)/todo');
@@ -660,22 +669,22 @@ const setTodayRotation = async (ward, shiftStart, shiftEnd) => {
 
   // If expo-linear-gradient is not available, use a View with a fallback background color
   return (
-      <View style={[styles.gradientBackground, theme === 'dark' && { backgroundColor: '#181A20' }]}> 
-        <View style={[styles.container, theme === 'dark' && { backgroundColor: '#181A20' }]}> 
+      <View style={[styles.gradientBackground, theme === 'dark' && { backgroundColor: '#181A20' }]}>
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={[styles.container, theme === 'dark' && { backgroundColor: '#181A20' }]}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
           <View style={styles.topRow}>
             <TouchableOpacity style={styles.refreshButton} onPress={handleRefresh} activeOpacity={0.7}>
               <Text style={styles.refreshIcon}>⟳</Text>
             </TouchableOpacity>
             <View style={styles.clockBox}>
-              <Text style={[styles.clock, theme === 'dark' && { color: '#fff' }]}>
-                {time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-              </Text>
-              <Text style={[styles.date, theme === 'dark' && { color: '#fff' }]}>
-                {time.toLocaleDateString()}
-              </Text>
+              <LiveClock theme={theme} />
             </View>
           </View>
-          <View style={{ marginTop: -46 }}>
+          <View style={{ marginTop: -24 }}>
             <ThemeToggle
               isDark={theme === 'dark'}
               onToggle={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
@@ -688,6 +697,11 @@ const setTodayRotation = async (ward, shiftStart, shiftEnd) => {
             <Text style={[styles.subtitle, theme === 'dark' && { color: '#aaa' }]}> 
               Streamline your patient care workflow.
             </Text>
+            {loginTestStatus ? (
+              <Text style={[styles.subtitle, { marginTop: 8 }, theme === 'dark' && { color: '#aaa' }]}> 
+                {loginTestStatus}
+              </Text>
+            ) : null}
           </View>
           <View style={[styles.rotationContainer, theme === 'dark' && { backgroundColor: '#181A20' }]}> 
             {rotationToday ? (
@@ -923,19 +937,34 @@ const setTodayRotation = async (ward, shiftStart, shiftEnd) => {
                 My Schedule
               </Text>
             </TouchableOpacity>
-            {/* Exit */}
+            {/* Settings */}
             <TouchableOpacity
               style={[
                 styles.actionWidgetModern,
-                styles.actionWidgetModernSmall, // Make Exit button small too
-                { backgroundColor: theme === 'dark' ? '#23242a' : '#fff3f3' },
+                styles.actionWidgetModernSmall,
+                { backgroundColor: theme === 'dark' ? '#23242a' : '#f7faff' },
               ]}
-              onPress={handleExit}
+              onPress={handleSettings}
               activeOpacity={0.85}
             >
-              <Ionicons name="exit-outline" size={28} color={theme === 'dark' ? '#ff8a80' : '#d32f2f'} />
+              <Ionicons name="settings-outline" size={28} color={theme === 'dark' ? '#90caf9' : '#1976d2'} />
+              <Text style={[styles.actionLabelModern, { color: theme === 'dark' ? '#fff' : '#1976d2' }]}>
+                Settings
+              </Text>
+            </TouchableOpacity>
+            {/* Logout */}
+            <TouchableOpacity
+              style={[
+                styles.actionWidgetModern,
+                styles.actionWidgetModernSmall,
+                { backgroundColor: theme === 'dark' ? '#23242a' : '#fff3f3' },
+              ]}
+              onPress={handleLogout}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="log-out-outline" size={28} color={theme === 'dark' ? '#ff8a80' : '#d32f2f'} />
               <Text style={[styles.actionLabelModern, { color: theme === 'dark' ? '#ff8a80' : '#d32f2f' }]}>
-                Exit
+                Logout
               </Text>
             </TouchableOpacity>
           </View>
@@ -950,7 +979,27 @@ const setTodayRotation = async (ward, shiftStart, shiftEnd) => {
               <Schedule />
             </View>
           </Modal>
-        </View>
+
+          {/* Debug Output Modal (opened from test buttons) */}
+          <Modal visible={showDebugModal} animationType="slide" transparent={false} onRequestClose={() => setShowDebugModal(false)}>
+            <View style={{ flex: 1, backgroundColor: theme === 'dark' ? '#0b0d0f' : '#fff' }}>
+              <View style={{ paddingTop: 48, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <Text style={[styles.welcomeText, { fontSize: 18 }, theme === 'dark' && { color: '#fff' }]}>
+                  {debugModalTitle || 'Debug Output'}
+                </Text>
+                <TouchableOpacity onPress={() => setShowDebugModal(false)} style={{ padding: 12 }}>
+                  <Ionicons name="close" size={28} color={theme === 'dark' ? '#fff' : '#333'} />
+                </TouchableOpacity>
+              </View>
+
+              <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 24 }}>
+                <Text style={[styles.subtitle, { textAlign: 'left' }, theme === 'dark' && { color: '#ddd' }]}>
+                  {debugModalBody || '(no output)'}
+                </Text>
+              </ScrollView>
+            </View>
+          </Modal>
+        </ScrollView>
       </View>
   );
 }
@@ -958,10 +1007,10 @@ const setTodayRotation = async (ward, shiftStart, shiftEnd) => {
 const styles = StyleSheet.create({
   gradientBackground: {
     flex: 1,
-    backgroundColor: '#f7faff', // fallback solid color if gradient is not available
+    backgroundColor: '#1976d2', // blue background to match placeholder
   },
   container: {
-    flex: 1,
+    flexGrow: 1,
     paddingTop: 48,
     paddingHorizontal: 24,
     // backgroundColor: '#fff', // remove solid background for gradient

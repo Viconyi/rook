@@ -1,5 +1,6 @@
 import { ThemedText } from '@/components/ThemedText';
 import { useTheme } from '@/context/ThemeContext';
+import { exportComprehensiveHistory } from '@/utils/pdfExport';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import DateTimePicker from '@react-native-community/datetimepicker';
@@ -773,7 +774,7 @@ export default function TodoScreen() {
               <TouchableOpacity
                 onPress={() => {
                   router.push({
-                    pathname: '/patient-profile',
+                    pathname: '/(tabs)/patient-profile',
                     params: {
                       id: todo.patientId,
                       firstName: (todo.patientName || '').split(' ')[0] || '',
