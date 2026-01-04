@@ -2,7 +2,7 @@ import { LiveClock } from '@/components/LiveClock';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, Button, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { ThemeToggle } from '../../components/ThemeToggle';
 import { useTheme } from '../../context/ThemeContext';
 // Remove this line if expo-linear-gradient is not installed
@@ -11,10 +11,11 @@ import Schedule from '@/components/schedule';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useAuth } from '../../context/AuthContext';
+import { fetchPatients } from '../apiClient';
 
 export default function HomeScreen() {
   const { theme, setTheme } = useTheme();
-  const { logout } = useAuth();
+  const { login, logout, getAuthHeaders } = useAuth();
   const [time, setTime] = useState(new Date());
   const [pendingCount, setPendingCount] = useState<number>(0);
   const [upcomingShift, setUpcomingShift] = useState<null | {
@@ -58,6 +59,7 @@ export default function HomeScreen() {
   const [factIndex, setFactIndex] = useState(0);
   const [showScheduleModal, setShowScheduleModal] = useState(false);
   const [accountHolderName, setAccountHolderName] = useState(''); // <-- use state for name
+  const [patientsTestStatus, setPatientsTestStatus] = useState<string>('');
   const [loginTestStatus, setLoginTestStatus] = useState<string>('');
   const [showDebugModal, setShowDebugModal] = useState(false);
   const [debugModalTitle, setDebugModalTitle] = useState<string>('');
@@ -75,6 +77,68 @@ export default function HomeScreen() {
     };
     fetchName();
   }, []);
+
+  async function fetchPatientsTest(): Promise<void> {
+    try {
+      console.log('fetchPatientsTest invoked');
+      setPatientsTestStatus('Fetching /patients…');
+
+      const result = await fetchPatients();
+      console.log('fetchPatientsTest response:', result.status, result.text);
+      openDebugModal(`Patients ${result.status}`, result.text);
+
+      const preview = result.text.length > 1000 ? result.text.slice(0, 1000) + '…' : result.text;
+      setPatientsTestStatus(
+        `Status ${result.status}: ${preview.length > 140 ? preview.slice(0, 140) + '…' : preview}`
+      );
+      Alert.alert(`Status ${result.status}`, preview);
+    } catch (err) {
+      console.error('fetchPatientsTest error', err);
+      setPatientsTestStatus(`Fetch error: ${String(err)}`);
+      openDebugModal('Fetch error', String(err));
+      Alert.alert('Fetch error', String(err));
+    }
+  }
+
+  async function loginTest(): Promise<void> {
+    try {
+      console.log('loginTest invoked');
+      setLoginTestStatus('Logging in…');
+      await login('test@you.com', 'Secret123');
+      const t = (await getAuthHeaders()).Authorization ?? '';
+      setLoginTestStatus('Login ok; token saved.');
+      openDebugModal(
+        'Login',
+        `Authorization header preview:\n\n${t.slice(0, 200)}${t.length > 200 ? '…' : ''}`
+      );
+      Alert.alert(
+        'Login',
+        'Token saved to AsyncStorage (key: api_token)\n\nPreview: ' + (t.slice(0, 60) || '')
+      );
+    } catch (err: any) {
+      console.error('loginTest error', err);
+      setLoginTestStatus(`Login error: ${String(err?.message ?? err)}`);
+      openDebugModal('Login error', String(err?.message ?? err));
+      Alert.alert('Login error', String(err?.message ?? err));
+    }
+  }
+
+  async function logoutTest(): Promise<void> {
+    try {
+      console.log('logoutTest invoked');
+      setLoginTestStatus('Logging out…');
+
+      await logout();
+
+      setLoginTestStatus('Logged out.');
+      openDebugModal('Logout', 'Logged out (cleared api_token).');
+    } catch (err) {
+      console.error('logoutTest error', err);
+      setLoginTestStatus(`Logout error: ${String(err)}`);
+      openDebugModal('Logout error', String(err));
+      Alert.alert('Logout error', String(err));
+    }
+  }
 
   const openDebugModal = useCallback((title: string, body: string) => {
     setDebugModalTitle(title);
@@ -697,6 +761,14 @@ const setTodayRotation = async (ward, shiftStart, shiftEnd) => {
             <Text style={[styles.subtitle, theme === 'dark' && { color: '#aaa' }]}> 
               Streamline your patient care workflow.
             </Text>
+            <Button title="Test: login" onPress={loginTest} />
+            <Button title="Test: fetch /patients" onPress={fetchPatientsTest} />
+            <Button title="Test: logout" onPress={logoutTest} />
+            {patientsTestStatus ? (
+              <Text style={[styles.subtitle, { marginTop: 8 }, theme === 'dark' && { color: '#aaa' }]}> 
+                {patientsTestStatus}
+              </Text>
+            ) : null}
             {loginTestStatus ? (
               <Text style={[styles.subtitle, { marginTop: 8 }, theme === 'dark' && { color: '#aaa' }]}> 
                 {loginTestStatus}
